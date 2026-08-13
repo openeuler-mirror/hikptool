@@ -105,7 +105,7 @@ static bool op_log_is_on(void)
 	return g_record;
 }
 
-static int op_log_add_time_to_log(char *log_base, size_t *offset, uint32_t flag)
+static double op_log_diff_timeval(const struct timeval *now, const struct timeval *last)
 {
 	double time_val;
 
@@ -126,7 +126,7 @@ static int op_log_add_time_to_log(char *log_base, size_t buf_len, size_t *offset
 	(void)localtime_r(&tv.tv_sec, &ptm);
 	if (flag == LOG_FLAG_DATE_TIME) {
 		g_tv = tv;
-		len = strftime(log_base + *offset, (OP_LOG_FILE_W_MAXSIZE + 1 - *offset),
+		len = strftime(log_base + *offset, (buf_len - *offset),
 				    OP_LOG_TIME_TEMP, &ptm);
 		if ((*offset + len) >= buf_len)
 			return -ENOMEM;
@@ -136,7 +136,7 @@ static int op_log_add_time_to_log(char *log_base, size_t buf_len, size_t *offset
 			       (double)tv.tv_sec +
 			       (double)tv.tv_usec / OP_LOG_SEC_AND_MICROSEC_TRANS);
 	} else {
-		len = strftime(log_base + *offset, (OP_LOG_FILE_W_MAXSIZE + 1 - *offset),
+		len = strftime(log_base + *offset, (buf_len - *offset),
 				    OP_LOG_RESULT_TIME_TEMP, &ptm);
 		if ((*offset + len) >= buf_len)
 			return -ENOMEM;
@@ -147,8 +147,8 @@ static int op_log_add_time_to_log(char *log_base, size_t buf_len, size_t *offset
 			       op_log_diff_timeval((const struct timeval *)&tv,
 			       (const struct timeval *)&g_tv));
 	}
-	
-	if (ret < 0 || (size_t)ret >= (OP_LOG_FILE_W_MAXSIZE + 1 - *offset - len))
+
+	if (ret < 0 || (size_t)ret >= (buf_len - *offset - len))
 		return -EINVAL;
 
 	*offset += (len + (size_t)ret);

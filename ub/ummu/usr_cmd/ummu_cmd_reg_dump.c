@@ -90,7 +90,8 @@ static int ummu_reg_dump_help(struct major_cmd_ctrl *self, const char *argv)
 	printf("    %s, %-25s %s\n", "-k", "--kcmd_entry_no",
 	       "set ummu_id(start from 0, limit by ummu cnt) to choose UMMU. By default, display all UMMU info");
 	printf("    %s, %-25s %s\n", "-u", "--ummu_id",
-	       "set ummu_id(range from 0 to 7) to choose UMMU. By default, display all UMMU info");
+	       "set ummu_id(start from 0, limit by ummu cnt) to choose UMMU. "
+	       "By default, display all UMMU info");
 	printf("    %s, %-25s %s\n", "-a", "--dfx_ptw_queue_probe_id",
 	       "set dfx_ptw_queue_probe_id for UMMU_TCU_PTW_QUEUE_POINTER when "
 	       "reg_type is set to tcu, range is 0 to 39, default val is 0");

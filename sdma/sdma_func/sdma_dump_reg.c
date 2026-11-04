@@ -230,6 +230,7 @@ static const struct reg_name_info {
 static void sdma_print_reg(const uint32_t *reg_save, uint32_t reg_num, uint32_t sub_cmd)
 {
 	const char **reg_name;
+	const char *name;
 	uint32_t index = 0;
 	uint8_t arr_len;
 
@@ -255,10 +256,9 @@ static void sdma_print_reg(const uint32_t *reg_save, uint32_t reg_num, uint32_t 
 	printf("  sdma reg dump list:\n");
 	printf("%-40s  reg_data\n", "reg_name");
 	for (index = 0; index < reg_num; index++) {
-		if(strcmp(reg_name[index], "reserve") != 0)
-			printf("%-40s  0x%08x\n",
-			       index < arr_len ? reg_name[index] : "",
-			       reg_save[index]);
+		name = index < arr_len ? reg_name[index] : "";
+		if (strcmp(name, "reserve") != 0)
+			printf("%-40s  0x%08x\n", name, reg_save[index]);
 	}
 }
 

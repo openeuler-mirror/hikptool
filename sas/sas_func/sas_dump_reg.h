@@ -24,4 +24,14 @@ struct sas_dump_req_para {
 
 int sas_reg_dump(struct tool_sas_cmd *cmd);
 
+struct sas_reg_name {
+	const char *name;
+	uint32_t offset;
+};
+
+struct sas_reg_name_info {
+	const struct sas_reg_name *regs;
+	uint32_t num;
+};
+
 #endif /* SAS_DUMP_REG_H */

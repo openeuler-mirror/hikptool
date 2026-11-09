@@ -24,4 +24,14 @@ struct sata_dump_req_para {
 
 int sata_reg_dump(struct tool_sata_cmd *cmd);
 
+struct sata_reg_name {
+	const char *name;
+	uint32_t offset;
+};
+
+struct sata_reg_name_info {
+	const struct sata_reg_name *regs;
+	uint32_t num;
+};
+
 #endif /* SATA_DUMP_REG_H */

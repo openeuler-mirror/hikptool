@@ -231,8 +231,8 @@ static int hikp_roce_qmm_get_data(struct hikp_cmd_ret **cmd_ret,
 	req_data_ext.block_id = block_id;
 
 	req_size = g_roce_qmm_param.ext_flag ?
-		   sizeof(struct roce_qmm_req_para) :
-		   sizeof(struct roce_qmm_req_para_ext);
+		   sizeof(struct roce_qmm_req_para_ext) :
+		   sizeof(struct roce_qmm_req_para);
 	hikp_cmd_init(&req_header, ROCE_MOD, GET_ROCEE_QMM_CMD,
 		      g_roce_qmm_param.sub_cmd);
 	*cmd_ret = hikp_cmd_alloc(&req_header, &req_data_ext, req_size);

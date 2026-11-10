@@ -151,7 +151,7 @@ static const char *g_qmm_qpc_ext_reg_name[] = {
 	"ROCEE_QPC_SRH_REQ_RO_0",
 	"ROCEE_QPC_SRH_REQ_RO_1",
 	"ROCEE_QMM_QPC_CACHE_RO_0",
-	"ROCEE_QMM_QPC_CACHE_RO_0",
+	"ROCEE_QMM_QPC_CACHE_RO_1",
 	"QMM_WQE_CACHE_RO",
 	"IRRL_CACHE_RO",
 };

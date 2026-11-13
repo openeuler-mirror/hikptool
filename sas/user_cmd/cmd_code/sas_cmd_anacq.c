@@ -36,18 +36,16 @@ static int sas_anacq_help(struct major_cmd_ctrl *self, const char *argv)
 
 static int sas_anacq_prt(struct major_cmd_ctrl *self, const char *argv)
 {
-	HIKP_SET_USED(self);
 	HIKP_SET_USED(argv);
 
-	return sas_set_cmd_type(ANACQ_PRT);
+	return sas_record_cmd_type(self, ANACQ_PRT);
 }
 
 static int sas_anacq_num(struct major_cmd_ctrl *self, const char *argv)
 {
-	HIKP_SET_USED(self);
 	HIKP_SET_USED(argv);
 
-	return sas_set_cmd_type(ANACQ_NUM);
+	return sas_record_cmd_type(self, ANACQ_NUM);
 }
 
 static int sas_anacq_excute_funs_call(uint32_t cmd_type)

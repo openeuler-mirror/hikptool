@@ -37,18 +37,19 @@ static int sas_dump_help(struct major_cmd_ctrl *self, const char *argv)
 
 static int sas_dump_global(struct major_cmd_ctrl *self, const char *argv)
 {
-	HIKP_SET_USED(self);
 	HIKP_SET_USED(argv);
 
-	(void)sas_set_cmd_type(DUMP_GLOBAL);
-	return 0;
+	return sas_record_cmd_type(self, DUMP_GLOBAL);
 }
 
 static int sas_dump_phyx(struct major_cmd_ctrl *self, char const *argv)
 {
 	int ret;
 
-	(void)sas_set_cmd_type(DUMP_PHYX);
+	ret = sas_record_cmd_type(self, DUMP_PHYX);
+	if (ret)
+		return ret;
+
 	ret = sas_set_phy_id(self, argv);
 	if (ret || sas_get_phy_id() > SAS_MAX_PHY_NUM) {
 		snprintf(self->err_str, sizeof(self->err_str), "Invalid phyid.");
@@ -61,11 +62,9 @@ static int sas_dump_phyx(struct major_cmd_ctrl *self, char const *argv)
 
 static int sas_dump_axi(struct major_cmd_ctrl *self, char const *argv)
 {
-	HIKP_SET_USED(self);
 	HIKP_SET_USED(argv);
 
-	(void)sas_set_cmd_type(DUMP_AXI);
-	return 0;
+	return sas_record_cmd_type(self, DUMP_AXI);
 }
 
 static int sas_dump_excute_funs_call(uint32_t cmd_type)

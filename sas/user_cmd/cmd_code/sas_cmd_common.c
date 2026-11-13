@@ -40,8 +40,25 @@ static int sas_set_id(struct major_cmd_ctrl *self, const char *argv, uint32_t *i
 
 int sas_set_cmd_type(int cmd_type)
 {
+	if ((cmd_type != SAS_UNKNOW_CMD) && (g_sas_cmd.sas_cmd_type != SAS_UNKNOW_CMD))
+		return -EINVAL;
+
 	g_sas_cmd.sas_cmd_type = cmd_type;
 	return 0;
+}
+
+int sas_record_cmd_type(struct major_cmd_ctrl *self, int cmd_type)
+{
+	int ret;
+
+	ret = sas_set_cmd_type(cmd_type);
+	if (ret) {
+		snprintf(self->err_str, sizeof(self->err_str),
+			 "Mode options are mutually exclusive.");
+		self->err_no = ret;
+	}
+
+	return ret;
 }
 
 struct tool_sas_cmd *sas_get_cmd_p(void)

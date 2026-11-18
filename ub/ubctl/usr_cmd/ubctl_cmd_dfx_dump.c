@@ -65,6 +65,8 @@ static int ubctl_check_arg(struct major_cmd_ctrl *self, const char *argv)
 
 static int ubctl_params_set(struct major_cmd_ctrl *self, const char *argv)
 {
+#define UBCTL_RESERVED_SLOTS 2
+
 	char *token = NULL;
 	int i = 1;
 
@@ -77,7 +79,15 @@ static int ubctl_params_set(struct major_cmd_ctrl *self, const char *argv)
 
 	g_args[0] = "ubctl";
 	token = strtok(g_argv_copy, " ");
-	while (token != NULL && i < UBCTL_ARGS_MAX_NUM - 1) {
+
+	while (token != NULL) {
+		if (i >= UBCTL_ARGS_MAX_NUM - 1) {
+			snprintf(self->err_str, sizeof(self->err_str),
+				 "Too many params (max %d tokens).\n",
+				 UBCTL_ARGS_MAX_NUM - UBCTL_RESERVED_SLOTS);
+			self->err_no = -EINVAL;
+			return -EINVAL;
+		}
 		g_args[i++] = token;
 		token = strtok(NULL, " ");
 	}
@@ -121,13 +131,14 @@ static bool ubctl_process_ubctl_file(struct major_cmd_ctrl *self, const char *ub
 static void ubctl_execute(struct major_cmd_ctrl *self, const char *current_dir)
 {
 #define PATH_SEPARATOR_LENGTH 2  // 1 for '/' and 1 for null terminator
+#define PATH_ENV_PREFIX "PATH="
 
 	size_t ubctl_path_length = strlen(current_dir) + strlen("ubctl") + PATH_SEPARATOR_LENGTH;
-	size_t path_env_length = strlen(current_dir) + 1;
+	size_t path_env_length = strlen(PATH_ENV_PREFIX) + strlen(current_dir) + 1;
 	ssize_t bytes_written = 0;
 	char *ubctl_path = NULL;
 	char *path_env = NULL;
-	char *envp[] = {path_env, NULL};
+	char *envp[2];
 	int ret = 0;
 
 	ubctl_path = (char *)malloc(ubctl_path_length);
@@ -157,19 +168,22 @@ static void ubctl_execute(struct major_cmd_ctrl *self, const char *current_dir)
 		goto cleanup_ubctl_path;
 	}
 
-	bytes_written = snprintf(path_env, path_env_length, "%s", current_dir);
+	bytes_written = snprintf(path_env, path_env_length, "PATH=%s", current_dir);
 	if (bytes_written < 0 || (size_t)bytes_written >= path_env_length) {
 		snprintf(self->err_str, sizeof(self->err_str), "Failed to copy path env.\n");
 		self->err_no = -EINVAL;
 		goto cleanup_path_env;
 	}
 
+	envp[0] = path_env;
+	envp[1] = NULL;
+
 	ret = execve(ubctl_path, g_args, envp);
 	if (ret != 0) {
 		snprintf(self->err_str, sizeof(self->err_str),
 			 "ubctl execute failed: %s.\n", strerror(errno));
+		self->err_no = -errno;
 	}
-	self->err_no = ret;
 
 cleanup_path_env:
 	free(path_env);
@@ -182,6 +196,13 @@ static void ubctl_dfx_dump_execute(struct major_cmd_ctrl *self)
 	char *program_path = NULL;
 	char *current_dir = NULL;
 	char *last_slash = NULL;
+
+	if (g_args[0] == NULL) {
+		snprintf(self->err_str, sizeof(self->err_str), "Missing required option -p or -h.\n");
+		self->err_no = -EINVAL;
+		ubctl_dfx_dump_help(self, NULL);
+		return;
+	}
 
 	program_path = realpath("/proc/self/exe", NULL);
 	if (program_path == NULL) {

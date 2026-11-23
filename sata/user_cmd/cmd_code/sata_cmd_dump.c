@@ -116,7 +116,7 @@ static int sata_dump_excute_funs_call(uint32_t cmd_type)
 	if (cmd_type != DUMP_UNKNOWN)
 		return sata_reg_dump(&g_sata_dump_cmd);
 
-	return -1;
+	return -EINVAL;
 }
 
 static void sata_dump_execute(struct major_cmd_ctrl *self)

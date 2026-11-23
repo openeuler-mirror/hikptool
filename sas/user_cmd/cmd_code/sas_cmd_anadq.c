@@ -53,7 +53,7 @@ static int sas_anadq_excute_funs_call(uint32_t cmd_type)
 	if (cmd_type != SAS_UNKNOW_CMD)
 		return sas_analy_cmd(sas_get_cmd_p());
 
-	return -1;
+	return -EINVAL;
 }
 
 static void sas_anadq_execute(struct major_cmd_ctrl *self)

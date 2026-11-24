@@ -46,10 +46,27 @@ static int sas_get_dev(const struct tool_sas_cmd *cmd, uint32_t *reg_save, uint3
 	return 0;
 }
 
+static const char *dev_speed[] = {
+	"1.5Gbps",
+	"3.0GBPS",
+	"6.0Gbps",
+	"12.0GBPS",
+};
+
+static int dev_speed_index(uint32_t speed_nibble)
+{
+	if (speed_nibble < LINK_SPEED_OFFSET ||
+	    speed_nibble >= LINK_SPEED_OFFSET + HIKP_ARRAY_SIZE(dev_speed))
+		return -1;
+	return (int)(speed_nibble - LINK_SPEED_OFFSET);
+}
+
 static void print_dev_link(const uint32_t *reg_save)
 {
 	uint32_t i;
-	uint32_t index, index1;
+	uint32_t index;
+	uint32_t nibble;
+	int speed_idx;
 	uint32_t phy_status = reg_save[0];
 	uint32_t link_type = reg_save[1];
 	uint32_t link_speed = reg_save[2];
@@ -58,20 +75,17 @@ static void print_dev_link(const uint32_t *reg_save)
 		"SATA",
 	};
 
-	const char *dev_speed[] = {
-		"1.5Gbps",
-		"3.0GBPS",
-		"6.0Gbps",
-		"12.0GBPS",
-	};
-
 	for (i = 0; i <= SAS_MAX_PHY_NUM; i++) {
 		if ((phy_status >> i) & 0x1) {
 			index = ((link_type >> i) & 0x1) ? 1 : 0;
-			index1 = ((link_speed >> (i * LINK_SPEED_WIDTH)) & 0xf) - LINK_SPEED_OFFSET;
-			if (index1 < HIKP_ARRAY_SIZE(dev_speed))
+			nibble = (link_speed >> (i * LINK_SPEED_WIDTH)) & 0xf;
+			speed_idx = dev_speed_index(nibble);
+			if (speed_idx >= 0)
 				printf("device on phy%u is %s, link speed is %s\n",
-				       i, dev_type[index], dev_speed[index1]);
+				       i, dev_type[index], dev_speed[speed_idx]);
+			else
+				printf("device on phy%u is %s, link speed is illegal(0x%x)\n",
+				       i, dev_type[index], nibble);
 		}
 	}
 }

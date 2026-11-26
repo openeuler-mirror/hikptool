@@ -74,8 +74,14 @@ static int sata_set_die_id(struct major_cmd_ctrl *self, const char *argv)
 
 static int sata_dump_global(struct major_cmd_ctrl *self, const char *argv)
 {
-	HIKP_SET_USED(self);
 	HIKP_SET_USED(argv);
+
+	if (g_sata_dump_cmd.sata_cmd_type != DUMP_UNKNOWN) {
+		snprintf(self->err_str, sizeof(self->err_str),
+			 "Mode options are mutually exclusive.");
+		self->err_no = -EINVAL;
+		return -EINVAL;
+	}
 
 	g_sata_dump_cmd.sata_cmd_type = DUMP_GLOBAL;
 	return 0;
@@ -86,13 +92,20 @@ static int sata_dump_portx(struct major_cmd_ctrl *self, const char *argv)
 	int ret;
 	uint32_t val = 0;
 
-	g_sata_dump_cmd.sata_cmd_type = DUMP_PORTX;
+	if (g_sata_dump_cmd.sata_cmd_type != DUMP_UNKNOWN) {
+		snprintf(self->err_str, sizeof(self->err_str),
+			 "Mode options are mutually exclusive.");
+		self->err_no = -EINVAL;
+		return -EINVAL;
+	}
+
 	ret = string_toui(argv, &val);
 	if (ret || val > SATA_MAX_PORT_NUM) {
 		snprintf(self->err_str, sizeof(self->err_str), "Invalid portid.");
 		self->err_no = ret;
 		return -EINVAL;
 	}
+	g_sata_dump_cmd.sata_cmd_type = DUMP_PORTX;
 	g_sata_dump_cmd.phy_id = val;
 
 	return 0;

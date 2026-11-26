@@ -57,7 +57,7 @@ static int hikp_roce_qmm_target(struct major_cmd_ctrl *self, const char *argv)
 		return self->err_no;
 	}
 
-	return 0;
+	return hikp_net_check_pf_only(self, &g_roce_qmm_param.target.bdf);
 }
 
 static int hikp_roce_qmm_bank_get(struct major_cmd_ctrl *self, const char *argv)
@@ -151,7 +151,7 @@ static const char *g_qmm_qpc_ext_reg_name[] = {
 	"ROCEE_QPC_SRH_REQ_RO_0",
 	"ROCEE_QPC_SRH_REQ_RO_1",
 	"ROCEE_QMM_QPC_CACHE_RO_0",
-	"ROCEE_QMM_QPC_CACHE_RO_0",
+	"ROCEE_QMM_QPC_CACHE_RO_1",
 	"QMM_WQE_CACHE_RO",
 	"IRRL_CACHE_RO",
 };
@@ -231,8 +231,8 @@ static int hikp_roce_qmm_get_data(struct hikp_cmd_ret **cmd_ret,
 	req_data_ext.block_id = block_id;
 
 	req_size = g_roce_qmm_param.ext_flag ?
-		   sizeof(struct roce_qmm_req_para) :
-		   sizeof(struct roce_qmm_req_para_ext);
+		   sizeof(struct roce_qmm_req_para_ext) :
+		   sizeof(struct roce_qmm_req_para);
 	hikp_cmd_init(&req_header, ROCE_MOD, GET_ROCEE_QMM_CMD,
 		      g_roce_qmm_param.sub_cmd);
 	*cmd_ret = hikp_cmd_alloc(&req_header, &req_data_ext, req_size);

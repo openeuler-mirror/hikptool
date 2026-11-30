@@ -90,7 +90,7 @@ static const char *find_annotation(uint8_t page, uint8_t page_row_base)
 	return NULL;
 }
 
-static void dump_hex_row(const uint8_t *data, uint8_t page_row_base, int row_off,
+static void dump_hex_row(const uint8_t *data, uint8_t page_row_base, uint8_t row_off,
 			 uint8_t page)
 {
 	uint8_t row_cmis_addr = page_row_base + row_off;
@@ -99,7 +99,7 @@ static void dump_hex_row(const uint8_t *data, uint8_t page_row_base, int row_off
 
 	printf("0x%02X    :", row_cmis_addr);
 	for (j = 0; j < DUMP_BYTES_PER_ROW && row_off + j < OPTICAL_DOM_PAGE_DATA_SIZE; j++)
-		printf(" %02X", data[row_off + j]);
+		printf(" %02X", data[(row_off + j)]);
 
 	anno = find_annotation(page, row_cmis_addr);
 	if (anno)
@@ -109,8 +109,10 @@ static void dump_hex_row(const uint8_t *data, uint8_t page_row_base, int row_off
 
 static void optical_dom_dump_raw(const struct opti_dynamic_container *raw)
 {
-	uint32_t i;
 	const uint8_t *page_data;
+	uint8_t page;
+	uint8_t bank;
+	uint8_t i;
 
 	printf("\n========== Optical Module DOM Raw Data Dump ==========\n");
 
@@ -123,18 +125,17 @@ static void optical_dom_dump_raw(const struct opti_dynamic_container *raw)
 		dump_hex_row(raw->lower_page, 0, i, DUMP_ANNOTATION_PAGE_LOWER);
 
 	for (i = 0; i < raw->total_slots_count; i++) {
-		uint8_t page = raw->slots[i].page_num;
-		uint8_t bank = raw->slots[i].bank_num;
-
+		page = raw->slots[i].page_num;
+		bank = raw->slots[i].bank_num;
 		page_data = raw->slots[i].data;
 
 		printf("\n--- %s ---\n",
 		       page_header_name(page, bank));
 		printf("Offset    ");
-		for (uint32_t j = 0; j < DUMP_BYTES_PER_ROW; j++)
+		for (uint8_t j = 0; j < DUMP_BYTES_PER_ROW; j++)
 			printf("%02X ", j);
 		printf("\n");
-		for (uint32_t k = 0; k < OPTICAL_DOM_PAGE_DATA_SIZE; k += DUMP_BYTES_PER_ROW)
+		for (uint8_t k = 0; k < OPTICAL_DOM_PAGE_DATA_SIZE; k += DUMP_BYTES_PER_ROW)
 			/* 128 = upper page row base address */
 			dump_hex_row(page_data, 128, k, page);
 	}

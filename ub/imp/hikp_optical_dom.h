@@ -14,7 +14,6 @@
 #define HIKP_OPTICAL_DOM_H
 
 #include <stdint.h>
-#include <stdbool.h>
 #include "tool_lib.h"
 
 enum optical_dom_cmd {

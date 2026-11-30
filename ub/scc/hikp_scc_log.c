@@ -48,8 +48,22 @@ static int hikp_scc_log_header_alloc(uint8_t *data, uint32_t start_addr)
 		return -EINVAL;
 	}
 
-	if (fixed_part->head >= LOG_AREA_TOTAL_SIZE) {
+	if (fixed_part->head >= LOG_AREA_TOTAL_SIZE ||
+	    fixed_part->head % fixed_part->log_size != 0) {
 		HIKP_ERROR_PRINT("invalid head position, position %u\n", fixed_part->head);
+		return -EINVAL;
+	}
+
+	if (fixed_part->log_area_size == 0 ||
+	    fixed_part->log_area_size > LOG_AREA_TOTAL_SIZE - (uint32_t)fixed_part->header_size ||
+	    fixed_part->log_area_size % fixed_part->log_size != 0) {
+		HIKP_ERROR_PRINT("invalid log area size, size %u\n", fixed_part->log_area_size);
+		return -EINVAL;
+	}
+
+	if (fixed_part->tail >= LOG_AREA_TOTAL_SIZE ||
+	    fixed_part->tail % fixed_part->log_size != 0) {
+		HIKP_ERROR_PRINT("invalid tail position, position %u\n", fixed_part->tail);
 		return -EINVAL;
 	}
 
@@ -85,6 +99,7 @@ static int hikp_scc_parse_remain_log(uint8_t *data, FILE *dst_fp, uint32_t start
 	uint32_t parsed_size = 0;
 	uint16_t max_len = g_scc_info->log_size - sizeof(struct scc_log_detail);
 	uint16_t i, len;
+	int ret = 0;
 
 	if (g_scc_info->head == g_scc_info->tail)
 		return 0;
@@ -100,8 +115,9 @@ static int hikp_scc_parse_remain_log(uint8_t *data, FILE *dst_fp, uint32_t start
 			break;
 
 		if ((parsed_size >= LOG_AREA_TOTAL_SIZE) || ((current + g_scc_info->header_size +
-		   g_scc_info->log_size) >= LOG_AREA_TOTAL_SIZE)) {
+		   g_scc_info->log_size) > LOG_AREA_TOTAL_SIZE)) {
 			HIKP_WARN_PRINT("log area is invalid, please check the log header info\n");
+			ret = -EINVAL;
 			break;
 		}
 
@@ -130,7 +146,7 @@ static int hikp_scc_parse_remain_log(uint8_t *data, FILE *dst_fp, uint32_t start
 	free(scc_log);
 	scc_log = NULL;
 
-	return 0;
+	return ret;
 }
 
 static int hikp_scc_parse_log_one_core(uint8_t *data, FILE *dst_fp, uint32_t start_addr,
@@ -199,7 +215,6 @@ static int hikp_scc_write_data_to_file(uint8_t *data, uint32_t len)
 	}
 
 	ret = hikp_scc_parse_log(data, len, fp);
-
 	printf("dump scc log completed, log file: %s\n", file_path);
 	/* Set the file permission to 0440 */
 	if (chmod((char *)file_path, 0440))
@@ -267,7 +282,7 @@ err_out:
 
 static int hikp_scc_get_remain_log(struct scc_log_blk_ctrl *blk_ctrl,
 				   uint8_t *log_data, uint32_t data_len,
-				   struct scc_cmd_cfg *cmd_cfg)
+				   uint32_t total_blk_num, struct scc_cmd_cfg *cmd_cfg)
 {
 	struct scc_log_rsp_data *log_resp = NULL;
 	struct hikp_cmd_ret *cmd_ret = NULL;
@@ -280,6 +295,12 @@ static int hikp_scc_get_remain_log(struct scc_log_blk_ctrl *blk_ctrl,
 	log_resp = (struct scc_log_rsp_data *)(cmd_ret->rsp_data);
 	blk_ctrl->resp_blk_size = log_resp->cur_blk_size;
 	blk_ctrl->total_blk_num = log_resp->total_blk_num;
+	if (log_resp->total_blk_num > total_blk_num) {
+		HIKP_ERROR_PRINT("blk%u total blk num(%u) bigger than the first block(%u).\n",
+				 blk_ctrl->blk_id, log_resp->total_blk_num, total_blk_num);
+		ret = -EINVAL;
+		goto err_out;
+	}
 	if (log_resp->cur_blk_size == 0 || log_resp->cur_blk_size > data_len ||
 	    log_resp->cur_blk_size > sizeof(log_resp->log_data)) {
 		HIKP_ERROR_PRINT("blk%u data size(0x%x) bigger than remain data(0x%x) size.\n",
@@ -301,6 +322,7 @@ void hikp_scc_dump_log(struct major_cmd_ctrl *self, struct scc_cmd_cfg *cmd_cfg)
 	uint8_t *log_data = NULL;
 	uint32_t log_size = 0;
 	uint32_t remain_size;
+	uint32_t total_blk_num;
 
 	self->err_no = hikp_scc_get_first_blk(&blk_ctrl, &log_data, cmd_cfg);
 	if (self->err_no) {
@@ -308,12 +330,14 @@ void hikp_scc_dump_log(struct major_cmd_ctrl *self, struct scc_cmd_cfg *cmd_cfg)
 		return;
 	}
 
-	remain_size = blk_ctrl.total_blk_num * LOG_DATA_BLK_SIZE - blk_ctrl.resp_blk_size;
+	/* The total blk num is determined only by the first block response. */
+	total_blk_num = blk_ctrl.total_blk_num;
+	remain_size = total_blk_num * LOG_DATA_BLK_SIZE - blk_ctrl.resp_blk_size;
 	log_size += blk_ctrl.resp_blk_size;
-	for (uint32_t i = 1; i < blk_ctrl.total_blk_num; i++) {
+	for (uint32_t i = 1; i < total_blk_num; i++) {
 		blk_ctrl.blk_id = i;
 		self->err_no = hikp_scc_get_remain_log(&blk_ctrl, log_data + log_size,
-						       remain_size, cmd_cfg);
+						       remain_size, total_blk_num, cmd_cfg);
 		if (self->err_no) {
 			snprintf(self->err_str, sizeof(self->err_str),
 				 "getting block%u log data failed.", i);

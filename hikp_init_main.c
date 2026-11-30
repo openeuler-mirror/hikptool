@@ -68,6 +68,10 @@ static const char *g_sata_cmd_list[] = {
 };
 
 static const char *g_serdes_cmd_list[] = {
+	"serdes_dump", "serdes_info",
+};
+
+static const char *g_chip_hip12_serdes_cmd_list[] = {
 	"serdes_dump", "serdes_info", "serdes_log",
 };
 
@@ -148,19 +152,19 @@ const struct cmd_list_info g_chip_hip11_cmd_list[] = {
 };
 
 const struct cmd_list_info g_chip_hip12_cmd_list[] = {
-	{g_ras_cmd_list,            HIKP_ARRAY_SIZE(g_ras_cmd_list)},
-	{g_hccs_cmd_list,           HIKP_ARRAY_SIZE(g_hccs_cmd_list)},
-	{g_log_collect_cmd_list,    HIKP_ARRAY_SIZE(g_log_collect_cmd_list)},
-	{g_ub_imp_cmd_list,         HIKP_ARRAY_SIZE(g_ub_imp_cmd_list)},
-	{g_pcie_cmd_list,           HIKP_ARRAY_SIZE(g_pcie_cmd_list)},
-	{g_ub_scc_cmd_list,         HIKP_ARRAY_SIZE(g_ub_scc_cmd_list)},
-	{g_serdes_cmd_list,         HIKP_ARRAY_SIZE(g_serdes_cmd_list)},
-	{g_socip_cmd_list,          HIKP_ARRAY_SIZE(g_socip_cmd_list)},
-	{g_ub_ubctl_cmd_list,       HIKP_ARRAY_SIZE(g_ub_ubctl_cmd_list)},
-	{g_ub_ubus_cmd_list,        HIKP_ARRAY_SIZE(g_ub_ubus_cmd_list)},
-	{g_ub_ummu_cmd_list,        HIKP_ARRAY_SIZE(g_ub_ummu_cmd_list)},
+	{g_ras_cmd_list,            	HIKP_ARRAY_SIZE(g_ras_cmd_list)},
+	{g_hccs_cmd_list,           	HIKP_ARRAY_SIZE(g_hccs_cmd_list)},
+	{g_log_collect_cmd_list,    	HIKP_ARRAY_SIZE(g_log_collect_cmd_list)},
+	{g_ub_imp_cmd_list,         	HIKP_ARRAY_SIZE(g_ub_imp_cmd_list)},
+	{g_pcie_cmd_list,           	HIKP_ARRAY_SIZE(g_pcie_cmd_list)},
+	{g_ub_scc_cmd_list,         	HIKP_ARRAY_SIZE(g_ub_scc_cmd_list)},
+	{g_chip_hip12_serdes_cmd_list,  HIKP_ARRAY_SIZE(g_chip_hip12_serdes_cmd_list)},
+	{g_socip_cmd_list,          	HIKP_ARRAY_SIZE(g_socip_cmd_list)},
+	{g_ub_ubctl_cmd_list,       	HIKP_ARRAY_SIZE(g_ub_ubctl_cmd_list)},
+	{g_ub_ubus_cmd_list,        	HIKP_ARRAY_SIZE(g_ub_ubus_cmd_list)},
+	{g_ub_ummu_cmd_list,        	HIKP_ARRAY_SIZE(g_ub_ummu_cmd_list)},
 	{g_ub_sub_health_cmd_list,   HIKP_ARRAY_SIZE(g_ub_sub_health_cmd_list)},
-	{g_optical_dom_cmd_list,    HIKP_ARRAY_SIZE(g_optical_dom_cmd_list)},	
+	{g_optical_dom_cmd_list,    	HIKP_ARRAY_SIZE(g_optical_dom_cmd_list)},	
 };
 
 static bool cmd_is_support(const char *cmd_name, struct cmd_list_info *cmd_info, size_t len)

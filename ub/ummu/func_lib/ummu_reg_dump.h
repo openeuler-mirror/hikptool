@@ -24,6 +24,8 @@
 #define MAX_DFX_GPC_QUEUE_PROBE_ID 15
 #define MAX_CCT_QUE_SEL_DFX 31
 #define MAX_DFX_SKY_QUEUE_PROBE_ID_SP 63
+#define MAX_RAB_IDX_HALF 63
+#define MAX_MCMDQ_NUM 7
 #define MAX_SYNC_TIMEOUT_VAL 1
 #define MAX_UMMU_NUM 8
 
@@ -38,6 +40,8 @@ struct ummu_reg_dump_para {
 	uint8_t dfx_gpc_queue_probe_id;
 	uint8_t cct_que_sel_dfx;
 	uint8_t dfx_sky_queue_probe_id_sp;
+    uint8_t rab_idx_half;
+    uint8_t mcmdq_num;
 };
 
 struct ummu_kcmd_reg {
@@ -70,6 +74,7 @@ struct ummu_kcmd_reg {
 	uint32_t ummu_swif_fsm_status_dfx4;
 	uint32_t ummu_swif_dfx_qid_status0;
 	uint32_t ummu_swif_dfx_qid_status1;
+	uint32_t ummu_mcmd_que_pi;
 };
 
 struct ummu_umcmd_reg {
@@ -176,10 +181,10 @@ struct ummu_sky_reg {
 	uint32_t ummu_sky_queue_stat3_sp;
 };
 
-int ummu_dump_kcmd_execute(uint8_t kcmd_entry_no, uint8_t ummu_id);
+int ummu_dump_kcmd_execute(uint8_t kcmd_entry_no, uint8_t mcmdq_num, uint8_t ummu_id);
 int ummu_dump_umcmd_execute(uint8_t cache_idx, uint8_t rr_win_num, uint8_t ummu_id);
 int ummu_dump_ubif_execute(uint8_t ummu_id);
-int ummu_dump_tbu_execute(uint8_t ummu_id);
+int ummu_dump_tbu_execute(uint8_t rab_idx_half, uint8_t ummu_id);
 int ummu_dump_tcu_execute(uint8_t dfx_ptw_queue_probe_id, uint8_t dfx_pptw_queue_probe_id,
 			  uint8_t dfx_gpc_queue_probe_id, uint8_t cct_que_sel_dfx,
 			  uint8_t ummu_id);

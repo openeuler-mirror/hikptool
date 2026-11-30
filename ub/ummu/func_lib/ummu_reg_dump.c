@@ -38,12 +38,18 @@ static int ummu_dump_reg_rsp_data_check(struct hikp_cmd_ret *cmd_ret, size_t exp
 
 	ret = hikp_rsp_normal_check(cmd_ret);
 	if (ret) {
-		printf("dump registers failed, ret: %d.\n", ret);
+		printf("ummu command response check failed, ret: %d.\n", ret);
 		return ret;
 	}
 
+	/*
+	 * 兼容新老版本：服务端返回的寄存器数可能与本地结构体字段数不一致
+	 * (老服务端缺尾部寄存器 / 新服务端多出尾部寄存器)。这里不强制要求
+	 * 返回长度与本地结构体一致，仅完全无返回(0项)视为异常，由调用方按
+	 * 实际每块有效字段数裁剪打印。
+	 */
 	rsp_data_size = cmd_ret->rsp_data_num * sizeof(uint32_t);
-	if (rsp_data_size < expected_size) {
+	if (cmd_ret->rsp_data_num == 0) {
 		printf("ummu dump reg rsp size check failed, rsp size: %zu, expect size:%zu.\n",
 		       rsp_data_size, expected_size);
 		return -EINVAL;
@@ -52,23 +58,29 @@ static int ummu_dump_reg_rsp_data_check(struct hikp_cmd_ret *cmd_ret, size_t exp
 	return 0;
 }
 
-static int get_ummu_data_cnt(struct hikp_cmd_ret *cmd_ret, size_t expected_size)
+/*
+ * 获取每块的服务端字段数(步长，单位为 uint32)。
+ * 多块模式 cnt 为块数，服务端按 cnt 块平铺返回，能被 cnt 整除；
+ * 单块模式按 1 块处理，步长即为返回字段总数。
+ */
+static uint32_t ummu_get_step_field(struct hikp_cmd_ret *cmd_ret, uint32_t cnt)
 {
-	size_t rsp_data_size, cnt;
+	if (cnt == 0)
+		return 0;
 
-	rsp_data_size = cmd_ret->rsp_data_num * sizeof(uint32_t);
+	return cmd_ret->rsp_data_num / cnt;
+}
 
-	if (rsp_data_size % expected_size != 0) {
-		printf("get ummu data cnt failed\n");
-		return -EINVAL;
-	}
+/*
+ * 获取每块实际有效(可打印)的字段数。
+ * 兼容新老版本：服务端每块字段数可能与本地结构体字段数不一致，
+ * 取两者较小值，保证解析不越界、多出的尾部字段不打印。
+ */
+static uint32_t ummu_get_valid_reg_num(uint32_t step_field, size_t max_size)
+{
+	uint32_t local_field = max_size / sizeof(uint32_t);
 
-	cnt = rsp_data_size / expected_size;
-
-	if (cnt > MAX_UMMU_NUM)
-		return -EINVAL;
-
-	return cnt;
+	return (step_field < local_field) ? step_field : local_field;
 }
 
 static void print_ummu_dfx_title(void)
@@ -79,74 +91,107 @@ static void print_ummu_dfx_title(void)
 	       "------------------------------------------------------------\n");
 }
 
-static void dump_kcmd_reg_parse(struct ummu_kcmd_reg *reg, int id)
+static void dump_kcmd_reg_parse(struct ummu_kcmd_reg *reg, int id, uint32_t reg_num)
 {
-	printf("ummu_glb_err\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_glb_err, 0, id);
-	printf("ummu_swif_kcmdq_dfx_kcmd_status\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_kcmdq_dfx_kcmd_status, 0, id);
-	printf("ummu_swif_kcmdq_dfx_kcmd_err_status\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_kcmdq_dfx_kcmd_err_status, 0, id);
-	printf("ummu_swif_kcmdq_dfx_cmd_entry_status\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_kcmdq_dfx_cmd_entry_status, 0, id);
-	printf("ummu_swif_kcmdq_dfx_snp_err_cnt\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_kcmdq_dfx_snp_err_cnt, 0, id);
-	printf("ummu_swif_kcmdq_dfx_snp_status\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_kcmdq_dfx_snp_status, 0, id);
-	printf("ummu_swif_kcmdq_dfx_cmd_ctrl_status_1\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_kcmdq_dfx_cmd_ctrl_status_1, 0, id);
-	printf("ummu_swif_kcmdq_dfx_cmd_ctrl_status_2\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_kcmdq_dfx_cmd_ctrl_status_2,
-	       DV_UMMU_SWIF_KCMDQ_DFX_CMD_CTRL_STATUS2, id);
-	printf("ummu_dvm_receive_req_cnt\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_dvm_receive_req_cnt, 0, id);
-	printf("ummu_dvm_send_req_cnt\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_dvm_send_req_cnt, 0, id);
-	printf("ummu_dvm_req_info0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_dvm_req_info0, 0, id);
-	printf("ummu_dvm_req_info1\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_dvm_req_info1, 0, id);
-	printf("ummu_mcmd_que_ci\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_mcmd_que_ci, 0, id);
-	printf("ummu_sync_timeout_info\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_sync_timeout_info, 0, id);
-	printf("ummu_swif_eventq_dfx_drop_cnt\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_eventq_dfx_drop_cnt, 0, id);
-	printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_status_0, 0, id);
-	printf("ummu_err_status_1\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_status_1, 0, id);
-	printf("ummu_err_addr_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_addr_0, 0, id);
-	printf("ummu_err_addr_1\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_addr_1, 0, id);
-	printf("ummu_swif_fsm_status_dfx0\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_fsm_status_dfx0, 0, id);
-	printf("ummu_swif_fsm_status_dfx1\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_fsm_status_dfx1, 0, id);
-	printf("ummu_swif_fsm_status_dfx2\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_fsm_status_dfx2, 0, id);
-	printf("ummu_swif_fsm_status_dfx3\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_fsm_status_dfx3, 0, id);
-	printf("ummu_swif_fsm_status_dfx4\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_fsm_status_dfx4, 0, id);
-	printf("ummu_swif_dfx_qid_status0\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_dfx_qid_status0, 0, id);
-	printf("ummu_swif_dfx_qid_status1\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_dfx_qid_status1, 0, id);
+	uint32_t n = 0;
+
+	if (reg_num > n++)
+		printf("ummu_glb_err\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_glb_err, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_kcmdq_dfx_kcmd_status\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_kcmdq_dfx_kcmd_status, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_kcmdq_dfx_kcmd_err_status\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_kcmdq_dfx_kcmd_err_status, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_kcmdq_dfx_cmd_entry_status\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_kcmdq_dfx_cmd_entry_status, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_kcmdq_dfx_snp_err_cnt\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_kcmdq_dfx_snp_err_cnt, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_kcmdq_dfx_snp_status\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_kcmdq_dfx_snp_status, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_kcmdq_dfx_cmd_ctrl_status_1\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_kcmdq_dfx_cmd_ctrl_status_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_kcmdq_dfx_cmd_ctrl_status_2\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_kcmdq_dfx_cmd_ctrl_status_2,
+		       DV_UMMU_SWIF_KCMDQ_DFX_CMD_CTRL_STATUS2, id);
+	if (reg_num > n++)
+		printf("ummu_dvm_receive_req_cnt\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_dvm_receive_req_cnt, 0, id);
+	if (reg_num > n++)
+		printf("ummu_dvm_send_req_cnt\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_dvm_send_req_cnt, 0, id);
+	if (reg_num > n++)
+		printf("ummu_dvm_req_info0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_dvm_req_info0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_dvm_req_info1\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_dvm_req_info1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_mcmd_que_ci\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_mcmd_que_ci, 0, id);
+	if (reg_num > n++)
+		printf("ummu_sync_timeout_info\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_sync_timeout_info, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_eventq_dfx_drop_cnt\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_eventq_dfx_drop_cnt, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_status_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_status_1\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_status_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_addr_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_addr_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_addr_1\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_addr_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_fsm_status_dfx0\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_fsm_status_dfx0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_fsm_status_dfx1\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_fsm_status_dfx1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_fsm_status_dfx2\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_fsm_status_dfx2, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_fsm_status_dfx3\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_fsm_status_dfx3, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_fsm_status_dfx4\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_fsm_status_dfx4, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_dfx_qid_status0\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_dfx_qid_status0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_dfx_qid_status1\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_dfx_qid_status1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_mcmd_que_pi\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_mcmd_que_pi, 0, id);
 	printf("\n");
 }
 
-int ummu_dump_kcmd_execute(uint8_t kcmd_entry_no, uint8_t ummu_id)
+int ummu_dump_kcmd_execute(uint8_t kcmd_entry_no, uint8_t mcmdq_num, uint8_t ummu_id)
 {
 	struct ummu_reg_dump_para req_para = { 0 };
 	struct hikp_cmd_header req_header = { 0 };
-	struct ummu_kcmd_reg *kcmd_reg;
+	uint32_t *rsp_data;
 	struct hikp_cmd_ret *cmd_ret;
 	size_t expected_size;
-	int ret, cnt, idx;
+	uint32_t step_field, reg_num, cnt;
+	int ret, idx;
 
 	req_para.kcmd_entry_no = kcmd_entry_no;
+	req_para.mcmdq_num = mcmdq_num;
 	req_para.ummu_id = ummu_id;
 
 	hikp_cmd_init(&req_header, UMMU_MOD, UMMU_CMD_DUMP, UMMU_KCMD_DUMP);
@@ -158,68 +203,89 @@ int ummu_dump_kcmd_execute(uint8_t kcmd_entry_no, uint8_t ummu_id)
 	if (ret)
 		goto free_cmd_ret;
 
-	kcmd_reg = (struct ummu_kcmd_reg *)cmd_ret->rsp_data;
-	if (ummu_id != MAX_UMMU_NUM) {
-		print_ummu_dfx_title();
-		dump_kcmd_reg_parse(kcmd_reg, ummu_id);
-		goto free_cmd_ret;
-	}
-
-	cnt = get_ummu_data_cnt(cmd_ret, expected_size);
-	if (cnt < 0) {
-		ret = cnt;
-		goto free_cmd_ret;
-	}
-
+	rsp_data = cmd_ret->rsp_data;
 	print_ummu_dfx_title();
-	for (idx = 0; idx < cnt; idx++)
-		dump_kcmd_reg_parse(kcmd_reg + idx, idx);
+	if (ummu_id != MAX_UMMU_NUM) {
+		step_field = ummu_get_step_field(cmd_ret, 1);
+		reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+		dump_kcmd_reg_parse((struct ummu_kcmd_reg *)rsp_data, ummu_id, reg_num);
+		goto free_cmd_ret;
+	}
+
+	ret = ummu_get_valid_cnt(&cnt);
+	if (ret)
+		goto free_cmd_ret;
+
+	step_field = ummu_get_step_field(cmd_ret, cnt);
+	reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+	for (idx = 0; idx < (int)cnt; idx++)
+		dump_kcmd_reg_parse((struct ummu_kcmd_reg *)(rsp_data + idx * step_field), idx, reg_num);
 
 free_cmd_ret:
 	hikp_cmd_free(&cmd_ret);
 	return ret;
 }
 
-static void dump_umcmd_reg_parse(struct ummu_umcmd_reg *reg, int id)
+static void dump_umcmd_reg_parse(struct ummu_umcmd_reg *reg, int id, uint32_t reg_num)
 {
-	printf("ummu_glb_err\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_glb_err, 0, id);
-	printf("ummu_swif_umcmd_dfx_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_dfx_0, 0, id);
-	printf("ummu_swif_umcmd_dfx_1\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_dfx_1, 0, id);
-	printf("ummu_swif_umcmd_dfx_2\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_dfx_2, 0, id);
-	printf("ummu_swif_umcmd_dfx_3\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_dfx_3, 0, id);
-	printf("ummu_swif_umcmd_rr_win_dfx_0\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_rr_win_dfx_0, 0, id);
-	printf("ummu_swif_umcmd_rr_win_dfx_1\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_rr_win_dfx_1, 0, id);
-	printf("ummu_swif_umcmd_rr_win_dfx_2\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_rr_win_dfx_2, 0, id);
-	printf("ummu_swif_umcmd_cache_dfx_1\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_cache_dfx_1, 0, id);
-	printf("ummu_swif_umcmd_cache_dfx_2\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_cache_dfx_2,
-	       DV_UMMU_SWIF_UMCMD_CACHE_DFX2, id);
-	printf("ummu_swif_umcmd_cache_dfx_3\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_cache_dfx_3, 0, id);
-	printf("ummu_swif_umcmd_cache_dfx_4\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_cache_dfx_4,
-	       DV_UMMU_SWIF_UMCMD_CACHE_DFX4, id);
-	printf("ummu_swif_umcmd_cache_dfx_5\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_cache_dfx_5, 0, id);
-	printf("ummu_swif_umcmd_cache_dfx_6\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_cache_dfx_6, 0, id);
-	printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_status_0, 0, id);
-	printf("ummu_err_addr_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_addr_0, 0, id);
-	printf("ummu_err_addr_1\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_addr_1, 0, id);
-	printf("ummu_swif_umcmd_no_ready\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_swif_umcmd_no_ready, 0, id);
+	uint32_t n = 0;
+
+	if (reg_num > n++)
+		printf("ummu_glb_err\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_glb_err, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_dfx_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_dfx_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_dfx_1\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_dfx_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_dfx_2\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_dfx_2, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_dfx_3\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_dfx_3, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_rr_win_dfx_0\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_rr_win_dfx_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_rr_win_dfx_1\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_rr_win_dfx_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_rr_win_dfx_2\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_rr_win_dfx_2, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_cache_dfx_1\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_cache_dfx_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_cache_dfx_2\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_cache_dfx_2,
+		       DV_UMMU_SWIF_UMCMD_CACHE_DFX2, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_cache_dfx_3\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_cache_dfx_3, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_cache_dfx_4\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_cache_dfx_4,
+		       DV_UMMU_SWIF_UMCMD_CACHE_DFX4, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_cache_dfx_5\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_cache_dfx_5, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_cache_dfx_6\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_cache_dfx_6, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_status_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_addr_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_addr_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_addr_1\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_addr_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_swif_umcmd_no_ready\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_swif_umcmd_no_ready, 0, id);
 	printf("\n");
 }
 
@@ -227,10 +293,11 @@ int ummu_dump_umcmd_execute(uint8_t cache_idx, uint8_t rr_win_num, uint8_t ummu_
 {
 	struct ummu_reg_dump_para req_para = { 0 };
 	struct hikp_cmd_header req_header = { 0 };
-	struct ummu_umcmd_reg *umcmd_reg;
+	uint32_t *rsp_data;
 	struct hikp_cmd_ret *cmd_ret;
 	size_t expected_size;
-	int ret, idx, cnt;
+	uint32_t step_field, reg_num, cnt;
+	int ret, idx;
 
 	req_para.cache_idx = cache_idx;
 	req_para.rr_win_num = rr_win_num;
@@ -245,60 +312,78 @@ int ummu_dump_umcmd_execute(uint8_t cache_idx, uint8_t rr_win_num, uint8_t ummu_
 	if (ret)
 		goto free_cmd_ret;
 
-	umcmd_reg = (struct ummu_umcmd_reg *)cmd_ret->rsp_data;
-	if (ummu_id != MAX_UMMU_NUM) {
-		print_ummu_dfx_title();
-		dump_umcmd_reg_parse(umcmd_reg, ummu_id);
-		goto free_cmd_ret;
-	}
-
-	cnt = get_ummu_data_cnt(cmd_ret, expected_size);
-	if (cnt < 0) {
-		ret = cnt;
-		goto free_cmd_ret;
-	}
-
+	rsp_data = cmd_ret->rsp_data;
 	print_ummu_dfx_title();
-	for (idx = 0; idx < cnt; idx++)
-		dump_umcmd_reg_parse(umcmd_reg + idx, idx);
+	if (ummu_id != MAX_UMMU_NUM) {
+		step_field = ummu_get_step_field(cmd_ret, 1);
+		reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+		dump_umcmd_reg_parse((struct ummu_umcmd_reg *)rsp_data, ummu_id, reg_num);
+		goto free_cmd_ret;
+	}
+
+	ret = ummu_get_valid_cnt(&cnt);
+	if (ret)
+		goto free_cmd_ret;
+
+	step_field = ummu_get_step_field(cmd_ret, cnt);
+	reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+	for (idx = 0; idx < (int)cnt; idx++)
+		dump_umcmd_reg_parse((struct ummu_umcmd_reg *)(rsp_data + idx * step_field), idx, reg_num);
 
 free_cmd_ret:
 	hikp_cmd_free(&cmd_ret);
 	return ret;
 }
 
-static void dump_ubif_reg_parse(struct ummu_ubif_reg *reg, int id)
+static void dump_ubif_reg_parse(struct ummu_ubif_reg *reg, int id, uint32_t reg_num)
 {
-	printf("ummu_ubif_sync_dfx\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_sync_dfx, 0, id);
-	printf("ummu_ubif_dfx_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_dfx_0, DV_UMMU_UBIF_DFX0, id);
-	printf("ummu_ubif_dfx_1\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_dfx_1, 0, id);
-	printf("ummu_ubif_dfx_2\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_dfx_2, 0, id);
-	printf("ummu_ubif_dsteid_dfx\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_dsteid_dfx, DV_UMMU_UBIF_DSTEID_DFX, id);
-	printf("ummu_ubif_kv_cache_ns_nse_mismatch_dfx_0\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_kv_cache_ns_nse_mismatch_dfx_0, 0, id);
-	printf("ummu_ubif_kv_cache_ns_nse_mismatch_dfx_1\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_kv_cache_ns_nse_mismatch_dfx_1, 0, id);
-	printf("ummu_ubif_kv_cache_ns_nse_mismatch_dfx_2\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_kv_cache_ns_nse_mismatch_dfx_2, 0, id);
-	printf("ummu_ubif_kv_cache_ns_nse_mismatch_dfx_3\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_kv_cache_ns_nse_mismatch_dfx_3, 0, id);
-	printf("ummu_ubif_kv_cache_ns_nse_mismatch_dfx_4\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_kv_cache_ns_nse_mismatch_dfx_4, 0, id);
-	printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_status_0, 0, id);
-	printf("ummu_err_addr_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_addr_0, 0, id);
-	printf("ummu_err_addr_1\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_addr_1, 0, id);
-	printf("ummu_ubif_queue_dfx\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_queue_dfx, 0, id);
-	printf("ummu_ubif_kv_cache_dfx\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_ubif_kv_cache_dfx, 0, id);
+	uint32_t n = 0;
+
+	if (reg_num > n++)
+		printf("ummu_ubif_sync_dfx\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_sync_dfx, 0, id);
+	if (reg_num > n++)
+		printf("ummu_ubif_dfx_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_dfx_0, DV_UMMU_UBIF_DFX0, id);
+	if (reg_num > n++)
+		printf("ummu_ubif_dfx_1\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_dfx_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_ubif_dfx_2\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_dfx_2, 0, id);
+	if (reg_num > n++)
+		printf("ummu_ubif_dsteid_dfx\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_dsteid_dfx, DV_UMMU_UBIF_DSTEID_DFX, id);
+	if (reg_num > n++)
+		printf("ummu_ubif_kv_cache_ns_nse_mismatch_dfx_0\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_kv_cache_ns_nse_mismatch_dfx_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_ubif_kv_cache_ns_nse_mismatch_dfx_1\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_kv_cache_ns_nse_mismatch_dfx_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_ubif_kv_cache_ns_nse_mismatch_dfx_2\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_kv_cache_ns_nse_mismatch_dfx_2, 0, id);
+	if (reg_num > n++)
+		printf("ummu_ubif_kv_cache_ns_nse_mismatch_dfx_3\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_kv_cache_ns_nse_mismatch_dfx_3, 0, id);
+	if (reg_num > n++)
+		printf("ummu_ubif_kv_cache_ns_nse_mismatch_dfx_4\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_kv_cache_ns_nse_mismatch_dfx_4, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_status_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_addr_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_addr_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_addr_1\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_addr_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_ubif_queue_dfx\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_queue_dfx, 0, id);
+	if (reg_num > n++)
+		printf("ummu_ubif_kv_cache_dfx\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_ubif_kv_cache_dfx, 0, id);
 	printf("\n");
 }
 
@@ -306,10 +391,11 @@ int ummu_dump_ubif_execute(uint8_t ummu_id)
 {
 	struct ummu_reg_dump_para req_para = { 0 };
 	struct hikp_cmd_header req_header = { 0 };
-	struct ummu_ubif_reg *ubif_reg;
+	uint32_t *rsp_data;
 	struct hikp_cmd_ret *cmd_ret;
 	size_t expected_size;
-	int ret, cnt, idx;
+	uint32_t step_field, reg_num, cnt;
+	int ret, idx;
 
 	req_para.ummu_id = ummu_id;
 
@@ -322,87 +408,112 @@ int ummu_dump_ubif_execute(uint8_t ummu_id)
 	if (ret)
 		goto free_cmd_ret;
 
-	ubif_reg = (struct ummu_ubif_reg *)cmd_ret->rsp_data;
-	if (ummu_id != MAX_UMMU_NUM) {
-		print_ummu_dfx_title();
-		dump_ubif_reg_parse(ubif_reg, ummu_id);
-		goto free_cmd_ret;
-	}
-
-	cnt = get_ummu_data_cnt(cmd_ret, expected_size);
-	if (cnt < 0) {
-		ret = cnt;
-		goto free_cmd_ret;
-	}
-
+	rsp_data = cmd_ret->rsp_data;
 	print_ummu_dfx_title();
-	for (idx = 0; idx < cnt; idx++)
-		dump_ubif_reg_parse(ubif_reg + idx, idx);
+	if (ummu_id != MAX_UMMU_NUM) {
+		step_field = ummu_get_step_field(cmd_ret, 1);
+		reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+		dump_ubif_reg_parse((struct ummu_ubif_reg *)rsp_data, ummu_id, reg_num);
+		goto free_cmd_ret;
+	}
+
+	ret = ummu_get_valid_cnt(&cnt);
+	if (ret)
+		goto free_cmd_ret;
+
+	step_field = ummu_get_step_field(cmd_ret, cnt);
+	reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+	for (idx = 0; idx < (int)cnt; idx++)
+		dump_ubif_reg_parse((struct ummu_ubif_reg *)(rsp_data + idx * step_field), idx, reg_num);
 
 free_cmd_ret:
 	hikp_cmd_free(&cmd_ret);
 	return ret;
 }
 
-static void dump_tbu_reg_parse(struct ummu_tbu_reg *reg, int id)
+static void dump_tbu_reg_parse(struct ummu_tbu_reg *reg, int id, uint32_t reg_num)
 {
-	printf("ummu_tbu_tlb_lkup_proc\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_tlb_lkup_proc,
-	       DV_UMMU_TBU_TLB_LKUP_PROC, id);
-	printf("ummu_tbu_tlb_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_tlb_stat, 0, id);
-	printf("ummu_tbu_tlb_fault_cnt\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_tlb_fault_cnt, 0, id);
-	printf("ummu_tbu_plb_lkup_proc\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_plb_lkup_proc,
-	       DV_UMMU_TBU_PLB_LKUP_PROC, id);
-	printf("ummu_tbu_plb_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_plb_stat,
-	       DV_UMMU_TBU_PLB_STAT, id);
-	printf("ummu_tbu_plb_fault_cnt\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_plb_fault_cnt, 0, id);
-	printf("ummu_tbu_invld_mg_info\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_invld_mg_info,
-	       DV_UMMU_TBU_INVLD_MG_INFO, id);
-	printf("ummu_tbu_rab_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_rab_stat,
-	       DV_UMMU_TBU_RAB_STAT, id);
-	printf("ummu_tbu_rab_entry_info_0\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_rab_entry_info_0, 0, id);
-	printf("ummu_tbu_cnt\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_cnt, 0, id);
-	printf("ummu_dfx_tbu_perm_err_cnt\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_dfx_tbu_perm_err_cnt, 0, id);
-	printf("ummu_tbu_dfx_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_dfx_0, 0, id);
-	printf("ummu_dfx_ecc_monitor_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_dfx_ecc_monitor_0, 0, id);
-	printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_status_0, 0, id);
-	printf("ummu_err_misc1_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_misc1_0, 0, id);
-	printf("ummu_tbu_iopf_sts0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_iopf_sts0, 0, id);
-	printf("ummu_tbu_iopf_sts1\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_iopf_sts1, 0, id);
-	printf("ummu_tbu_iopf_sts2\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_iopf_sts2, 0, id);
-	printf("ummu_tbu_iopf_sts3\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_iopf_sts3, 0, id);
-	printf("ummu_tbu_rab_tect_tag_info\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tbu_rab_tect_tag_info, 0, id);
+	uint32_t n = 0;
+
+	if (reg_num > n++)
+		printf("ummu_tbu_tlb_lkup_proc\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_tlb_lkup_proc,
+		       DV_UMMU_TBU_TLB_LKUP_PROC, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_tlb_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_tlb_stat, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_tlb_fault_cnt\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_tlb_fault_cnt, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_plb_lkup_proc\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_plb_lkup_proc,
+		       DV_UMMU_TBU_PLB_LKUP_PROC, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_plb_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_plb_stat,
+		       DV_UMMU_TBU_PLB_STAT, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_plb_fault_cnt\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_plb_fault_cnt, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_invld_mg_info\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_invld_mg_info,
+		       DV_UMMU_TBU_INVLD_MG_INFO, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_rab_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_rab_stat,
+		       DV_UMMU_TBU_RAB_STAT, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_rab_entry_info_0\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_rab_entry_info_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_cnt\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_cnt, 0, id);
+	if (reg_num > n++)
+		printf("ummu_dfx_tbu_perm_err_cnt\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_dfx_tbu_perm_err_cnt, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_dfx_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_dfx_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_dfx_ecc_monitor_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_dfx_ecc_monitor_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_status_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_misc1_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_misc1_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_iopf_sts0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_iopf_sts0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_iopf_sts1\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_iopf_sts1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_iopf_sts2\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_iopf_sts2, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_iopf_sts3\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_iopf_sts3, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tbu_rab_tect_tag_info\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tbu_rab_tect_tag_info, 0, id);
 	printf("\n");
 }
 
-int ummu_dump_tbu_execute(uint8_t ummu_id)
+int ummu_dump_tbu_execute(uint8_t rab_idx_half, uint8_t ummu_id)
 {
 	struct ummu_reg_dump_para req_para = { 0 };
 	struct hikp_cmd_header req_header = { 0 };
-	struct ummu_tbu_reg *tbu_reg;
+	uint32_t *rsp_data;
 	struct hikp_cmd_ret *cmd_ret;
 	size_t expected_size;
-	int ret, cnt, idx;
+	uint32_t step_field, reg_num, cnt;
+	int ret, idx;
 
+	req_para.rab_idx_half = rab_idx_half;
 	req_para.ummu_id = ummu_id;
 
 	hikp_cmd_init(&req_header, UMMU_MOD, UMMU_CMD_DUMP, UMMU_TBU_DUMP);
@@ -414,81 +525,103 @@ int ummu_dump_tbu_execute(uint8_t ummu_id)
 	if (ret)
 		goto free_cmd_ret;
 
-	tbu_reg = (struct ummu_tbu_reg *)cmd_ret->rsp_data;
-	if (ummu_id != MAX_UMMU_NUM) {
-		print_ummu_dfx_title();
-		dump_tbu_reg_parse(tbu_reg, ummu_id);
-		goto free_cmd_ret;
-	}
-
-	cnt = get_ummu_data_cnt(cmd_ret, expected_size);
-	if (cnt < 0) {
-		ret = cnt;
-		goto free_cmd_ret;
-	}
-
+	rsp_data = cmd_ret->rsp_data;
 	print_ummu_dfx_title();
-	for (idx = 0; idx < cnt; idx++)
-		dump_tbu_reg_parse(tbu_reg + idx, idx);
+	if (ummu_id != MAX_UMMU_NUM) {
+		step_field = ummu_get_step_field(cmd_ret, 1);
+		reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+		dump_tbu_reg_parse((struct ummu_tbu_reg *)rsp_data, ummu_id, reg_num);
+		goto free_cmd_ret;
+	}
+
+	ret = ummu_get_valid_cnt(&cnt);
+	if (ret)
+		goto free_cmd_ret;
+
+	step_field = ummu_get_step_field(cmd_ret, cnt);
+	reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+	for (idx = 0; idx < (int)cnt; idx++)
+		dump_tbu_reg_parse((struct ummu_tbu_reg *)(rsp_data + idx * step_field), idx, reg_num);
 
 free_cmd_ret:
 	hikp_cmd_free(&cmd_ret);
 	return ret;
 }
 
-static void dump_tcu_reg_parse(struct ummu_tcu_reg *reg, int id)
+static void dump_tcu_reg_parse(struct ummu_tcu_reg *reg, int id, uint32_t reg_num)
 {
-	printf("ummu_tcu_ptw_queue_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tcu_ptw_queue_stat, 0, id);
-	printf("ummu_tcu_pptw_queue_pointer\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tcu_pptw_queue_pointer, 0, id);
-	printf("ummu_tcu_pptw_queue_stat\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tcu_pptw_queue_stat, 0, id);
-	printf("ummu_dfx_ecc_monitor_1\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_dfx_ecc_monitor_1, 0, id);
-	printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_status_0, 0, id);
-	printf("ummu_err_misc1_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_misc1_0, 0, id);
-	printf("ummu_dfx_ecc_monitor_2\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_dfx_ecc_monitor_2, 0, id);
-	printf("ummu_tcu_ptw_queue_pointer\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tcu_ptw_queue_pointer, 0, id);
-	printf("ummu_tcu_pptw_queue_stat1\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tcu_pptw_queue_stat1, 0, id);
-	printf("ummu_gpc_queue_pointer\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_gpc_queue_pointer, 0, id);
-	printf("ummu_gpc_queue_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_gpc_queue_stat, 0, id);
-	printf("ummu_tcu_itf_stat0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tcu_itf_stat0, 0, id);
-	printf("ummu_cct_req_que_sel_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_cct_req_que_sel_dfx, 0, id);
-	printf("ummu_cct_req_que_info0_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_cct_req_que_info0_dfx, 0, id);
-	printf("ummu_cct_req_que_info1_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_cct_req_que_info1_dfx, 0, id);
-	printf("ummu_cct_req_que_info2_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_cct_req_que_info2_dfx, 0, id);
-	printf("ummu_cct_req_que_info3_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_cct_req_que_info3_dfx, 0, id);
-	printf("ummu_cct_req_que_info4_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_cct_req_que_info4_dfx, 0, id);
-	printf("ummu_tcu_queue_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_tcu_queue_stat, 0, id);
+	uint32_t n = 0;
+
+	if (reg_num > n++)
+		printf("ummu_tcu_ptw_queue_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tcu_ptw_queue_stat, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tcu_pptw_queue_pointer\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tcu_pptw_queue_pointer, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tcu_pptw_queue_stat\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tcu_pptw_queue_stat, 0, id);
+	if (reg_num > n++)
+		printf("ummu_dfx_ecc_monitor_1\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_dfx_ecc_monitor_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_status_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_misc1_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_misc1_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_dfx_ecc_monitor_2\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_dfx_ecc_monitor_2, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tcu_ptw_queue_pointer\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tcu_ptw_queue_pointer, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tcu_pptw_queue_stat1\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tcu_pptw_queue_stat1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_gpc_queue_pointer\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_gpc_queue_pointer, 0, id);
+	if (reg_num > n++)
+		printf("ummu_gpc_queue_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_gpc_queue_stat, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tcu_itf_stat0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tcu_itf_stat0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_cct_req_que_sel_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_cct_req_que_sel_dfx, 0, id);
+	if (reg_num > n++)
+		printf("ummu_cct_req_que_info0_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_cct_req_que_info0_dfx, 0, id);
+	if (reg_num > n++)
+		printf("ummu_cct_req_que_info1_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_cct_req_que_info1_dfx, 0, id);
+	if (reg_num > n++)
+		printf("ummu_cct_req_que_info2_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_cct_req_que_info2_dfx, 0, id);
+	if (reg_num > n++)
+		printf("ummu_cct_req_que_info3_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_cct_req_que_info3_dfx, 0, id);
+	if (reg_num > n++)
+		printf("ummu_cct_req_que_info4_dfx\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_cct_req_que_info4_dfx, 0, id);
+	if (reg_num > n++)
+		printf("ummu_tcu_queue_stat\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_tcu_queue_stat, 0, id);
 	printf("\n");
 }
 
 int ummu_dump_tcu_execute(uint8_t dfx_ptw_queue_probe_id, uint8_t dfx_pptw_queue_probe_id,
-			  uint8_t dfx_gpc_queue_probe_id, uint8_t cct_que_sel_dfx,
-			  uint8_t ummu_id)
+					uint8_t dfx_gpc_queue_probe_id, uint8_t cct_que_sel_dfx, uint8_t ummu_id)
 {
 	struct ummu_reg_dump_para req_para = { 0 };
 	struct hikp_cmd_header req_header = { 0 };
-	struct ummu_tcu_reg *tcu_reg;
+	uint32_t *rsp_data;
 	struct hikp_cmd_ret *cmd_ret;
 	size_t expected_size;
-	int ret, cnt, idx;
+	uint32_t step_field, reg_num, cnt;
+	int ret, idx;
 
 	req_para.dfx_ptw_queue_probe_id = dfx_ptw_queue_probe_id;
 	req_para.dfx_pptw_queue_probe_id = dfx_pptw_queue_probe_id;
@@ -505,50 +638,63 @@ int ummu_dump_tcu_execute(uint8_t dfx_ptw_queue_probe_id, uint8_t dfx_pptw_queue
 	if (ret)
 		goto free_cmd_ret;
 
-	tcu_reg = (struct ummu_tcu_reg *)cmd_ret->rsp_data;
-	if (ummu_id != MAX_UMMU_NUM) {
-		print_ummu_dfx_title();
-		dump_tcu_reg_parse(tcu_reg, ummu_id);
-		goto free_cmd_ret;
-	}
-
-	cnt = get_ummu_data_cnt(cmd_ret, expected_size);
-	if (cnt < 0) {
-		ret = cnt;
-		goto free_cmd_ret;
-	}
-
+	rsp_data = cmd_ret->rsp_data;
 	print_ummu_dfx_title();
-	for (idx = 0; idx < cnt; idx++)
-		dump_tcu_reg_parse(tcu_reg + idx, idx);
+	if (ummu_id != MAX_UMMU_NUM) {
+		step_field = ummu_get_step_field(cmd_ret, 1);
+		reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+		dump_tcu_reg_parse((struct ummu_tcu_reg *)rsp_data, ummu_id, reg_num);
+		goto free_cmd_ret;
+	}
+
+	ret = ummu_get_valid_cnt(&cnt);
+	if (ret)
+		goto free_cmd_ret;
+
+	step_field = ummu_get_step_field(cmd_ret, cnt);
+	reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+	for (idx = 0; idx < (int)cnt; idx++)
+		dump_tcu_reg_parse((struct ummu_tcu_reg *)(rsp_data + idx * step_field), idx, reg_num);
 
 free_cmd_ret:
 	hikp_cmd_free(&cmd_ret);
 	return ret;
 }
 
-static void dump_sky_reg_parse(struct ummu_sky_reg *reg, int id)
+static void dump_sky_reg_parse(struct ummu_sky_reg *reg, int id, uint32_t reg_num)
 {
-	printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_status_0, 0, id);
-	printf("ummu_err_addr_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_addr_0, 0, id);
-	printf("ummu_err_addr_1\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_err_addr_1, 0, id);
-	printf("ummu_sky_queue_pointer_sp\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_sky_queue_pointer_sp, 0, id);
-	printf("ummu_sky_queue_addr_low_sp\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_sky_queue_addr_low_sp, 0, id);
-	printf("ummu_sky_queue_addr_high_sp\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_sky_queue_addr_high_sp, 0, id);
-	printf("ummu_sky_queue_stat0_sp\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_sky_queue_stat0_sp, 0, id);
-	printf("ummu_sky_queue_stat1_sp\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_sky_queue_stat1_sp, 0, id);
-	printf("ummu_sky_queue_stat2_sp\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_sky_queue_stat2_sp, 0, id);
-	printf("ummu_sky_queue_stat3_sp\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
-	       reg->ummu_sky_queue_stat3_sp, 0, id);
+	uint32_t n = 0;
+
+	if (reg_num > n++)
+		printf("ummu_err_status_0\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_status_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_addr_0\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_addr_0, 0, id);
+	if (reg_num > n++)
+		printf("ummu_err_addr_1\t\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_err_addr_1, 0, id);
+	if (reg_num > n++)
+		printf("ummu_sky_queue_pointer_sp\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_sky_queue_pointer_sp, 0, id);
+	if (reg_num > n++)
+		printf("ummu_sky_queue_addr_low_sp\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_sky_queue_addr_low_sp, 0, id);
+	if (reg_num > n++)
+		printf("ummu_sky_queue_addr_high_sp\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_sky_queue_addr_high_sp, 0, id);
+	if (reg_num > n++)
+		printf("ummu_sky_queue_stat0_sp\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_sky_queue_stat0_sp, 0, id);
+	if (reg_num > n++)
+		printf("ummu_sky_queue_stat1_sp\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_sky_queue_stat1_sp, 0, id);
+	if (reg_num > n++)
+		printf("ummu_sky_queue_stat2_sp\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_sky_queue_stat2_sp, 0, id);
+	if (reg_num > n++)
+		printf("ummu_sky_queue_stat3_sp\t\t\t\t0x%08x\t\t\t0x%08x\t\t\t%d\n",
+		       reg->ummu_sky_queue_stat3_sp, 0, id);
 	printf("\n");
 }
 
@@ -556,10 +702,11 @@ int ummu_dump_sky_execute(uint8_t dfx_sky_queue_probe_id_sp, uint8_t ummu_id)
 {
 	struct ummu_reg_dump_para req_para = { 0 };
 	struct hikp_cmd_header req_header = { 0 };
-	struct ummu_sky_reg *sky_reg;
+	uint32_t *rsp_data;
 	struct hikp_cmd_ret *cmd_ret;
 	size_t expected_size;
-	int ret, cnt, idx;
+	uint32_t step_field, reg_num, cnt;
+	int ret, idx;
 
 	req_para.dfx_sky_queue_probe_id_sp = dfx_sky_queue_probe_id_sp;
 	req_para.ummu_id = ummu_id;
@@ -573,22 +720,23 @@ int ummu_dump_sky_execute(uint8_t dfx_sky_queue_probe_id_sp, uint8_t ummu_id)
 	if (ret)
 		goto free_cmd_ret;
 
-	sky_reg = (struct ummu_sky_reg *)cmd_ret->rsp_data;
-	if (ummu_id != MAX_UMMU_NUM) {
-		print_ummu_dfx_title();
-		dump_sky_reg_parse(sky_reg, ummu_id);
-		goto free_cmd_ret;
-	}
-
-	cnt = get_ummu_data_cnt(cmd_ret, expected_size);
-	if (cnt < 0) {
-		ret = cnt;
-		goto free_cmd_ret;
-	}
-
+	rsp_data = cmd_ret->rsp_data;
 	print_ummu_dfx_title();
-	for (idx = 0; idx < cnt; idx++)
-		dump_sky_reg_parse(sky_reg + idx, idx);
+	if (ummu_id != MAX_UMMU_NUM) {
+		step_field = ummu_get_step_field(cmd_ret, 1);
+		reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+		dump_sky_reg_parse((struct ummu_sky_reg *)rsp_data, ummu_id, reg_num);
+		goto free_cmd_ret;
+	}
+
+	ret = ummu_get_valid_cnt(&cnt);
+	if (ret)
+		goto free_cmd_ret;
+
+	step_field = ummu_get_step_field(cmd_ret, cnt);
+	reg_num = ummu_get_valid_reg_num(step_field, expected_size);
+	for (idx = 0; idx < (int)cnt; idx++)
+		dump_sky_reg_parse((struct ummu_sky_reg *)(rsp_data + idx * step_field), idx, reg_num);
 
 free_cmd_ret:
 	hikp_cmd_free(&cmd_ret);
@@ -636,7 +784,8 @@ int ummu_set_sync_timeout(uint8_t sync_timeout_open, uint8_t ummu_id)
 	struct hikp_cmd_ret *cmd_ret;
 	uint32_t *sync_timeout_reg;
 	size_t expected_size;
-	int ret, idx, cnt;
+	uint32_t cnt;
+	int ret, idx;
 
 	req_para.sync_timeout_open = sync_timeout_open;
 	req_para.ummu_id = ummu_id;
@@ -657,13 +806,11 @@ int ummu_set_sync_timeout(uint8_t sync_timeout_open, uint8_t ummu_id)
 		goto free_cmd_ret;
 	}
 
-	cnt = get_ummu_data_cnt(cmd_ret, expected_size);
-	if (cnt < 0) {
-		ret = cnt;
+	ret = ummu_get_valid_cnt(&cnt);
+	if (ret)
 		goto free_cmd_ret;
-	}
 
-	for (idx = 0; idx < cnt; idx++) {
+	for (idx = 0; idx < (int)cnt; idx++) {
 		printf("UMMU id is %d\n", idx);
 		printf("ummu_sync_timeout_open = %u\n", *(sync_timeout_reg + idx));
 	}

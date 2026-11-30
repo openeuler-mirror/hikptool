@@ -139,7 +139,7 @@ static void hikp_serdes_brief_info_print(struct cmd_serdes_param *cmd,
 	char usemode_ssc_str[USEMODE_SSC_STR_MAXLEN] = {0};
 	const char *usemode_array[HILINK_USE_MODE_END] = {
 		"default", "pcie", "sata", "sas", "hccs",
-		"eth", "fc", "cxl", "roh", "eth_roh", "roh_eth", "ubn"
+		"eth", "fc", "cxl", "roh", "eth_roh", "roh_eth", "ubn", "ubo"
 	};
 	const char *ssc_type_array[HILINK_SSC_TYPE_END] = {
 		"nossc", "ssc", "mssc_in", "mssc_s", "mssc_n", "mssc_w", "mssc_e"

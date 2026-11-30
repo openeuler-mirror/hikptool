@@ -117,6 +117,7 @@ enum hilink_use_mode_e {
 	HILINK_USE_MODE_ETH_ROH, /* lane0~3:roh, lane4~7:eth */
 	HILINK_USE_MODE_ROH_ETH, /* lane0~3:eth, lane4~7:roh */
 	HILINK_USE_MODE_UBN,
+	HILINK_USE_MODE_UBO,
 	HILINK_USE_MODE_END
 };
 

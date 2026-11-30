@@ -23,6 +23,8 @@
 enum {
 	// socip.dumpreg
 	HIKP_SOCIP_CMD_DUMPREG = 1,
+	// socip.get spi mode
+	HIKP_SOCIP_CMD_GET_SPIMODE = 2,
 };
 
 /* hikptool socip sub command code */
@@ -46,5 +48,10 @@ struct socip_dump_reg_req_data_t {
 	uint8_t controller_id;
 };
 
-void dump_reg_info(const uint32_t *reg_data, uint32_t data_num);
+struct socip_reg_info_t {
+	const char *name;
+	uint32_t offset;
+};
+
+void dump_reg_info(const uint32_t *reg_data, uint32_t data_num, const struct socip_reg_info_t *reg_table);
 #endif /* HIKP_SOCIP_H */

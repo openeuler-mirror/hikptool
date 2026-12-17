@@ -20,6 +20,40 @@
 #include "sata_common.h"
 #include "sata_dump_reg.h"
 
+static const struct sata_reg_name g_sata_global_regs[] = {
+	{ "SATA_AXI_DFX7",            0x00D8 },
+	{ "SATA_AXI_DFX8",            0x00DC },
+	{ "SATA_AXI_USER0",           0x00F0 },
+	{ "SATA_AXI_USER1",           0x00F4 },
+};
+
+static const struct sata_reg_name g_sata_port_regs[] = {
+	{ "SATA_PORT_IS",             0x010 },
+	{ "SATA_PORT_CMD",            0x018 },
+	{ "SATA_PORT_SSTS",           0x028 },
+	{ "SATA_PORT_SERR",           0x30 },
+	{ "SATA_PORT_SACT",           0x034 },
+	{ "SATA_PORT_CI",             0x38 },
+	{ "SATA_PORT_SNTF",           0x3C },
+	{ "SATA_PORT_FBS",            0x40 },
+	{ "SATA_PHY_CTRL_DFX",        0x048 },
+	{ "SATA_OOB_DFX",             0x04C },
+	{ "SATA_PORT_HBA",            0x050 },
+	{ "SATA_PORT_LINK",           0x054 },
+	{ "SATA_PORT_DMA1",           0x058 },
+	{ "SATA_PORT_DMA2",           0x05C },
+	{ "SATA_PORT_DMA4",           0x064 },
+	{ "SATA_EI_TX",               0x068 },
+	{ "SATA_EI_RX",               0x6C },
+	{ "SATA_PORT_OUTSTANDING",    0x07C },
+};
+
+static const struct sata_reg_name_info g_sata_dump_name_info[] = {
+	{ NULL, 0 },
+	{ g_sata_global_regs, sizeof(g_sata_global_regs) / sizeof(g_sata_global_regs[0]) },
+	{ g_sata_port_regs,   sizeof(g_sata_port_regs)   / sizeof(g_sata_port_regs[0]) },
+};
+
 static int sata_get_reg(const struct tool_sata_cmd *cmd, uint32_t *reg_save, uint32_t *reg_num)
 {
 	uint32_t i;
@@ -46,8 +80,9 @@ static int sata_get_reg(const struct tool_sata_cmd *cmd, uint32_t *reg_save, uin
 	return 0;
 }
 
-static void sata_print_reg(const uint32_t *reg_save, uint32_t reg_num)
+static void sata_print_reg(const uint32_t *reg_save, uint32_t reg_num, uint32_t cmd_type)
 {
+	const struct sata_reg_name_info *info;
 	uint32_t i;
 
 	if (reg_num == 0) {
@@ -55,8 +90,19 @@ static void sata_print_reg(const uint32_t *reg_save, uint32_t reg_num)
 		return;
 	}
 	printf("  sata reg dump list:\n");
-	for (i = 0; i < reg_num; i++)
-		printf("    0x%08x\n", reg_save[i]);
+	if (cmd_type != DUMP_GLOBAL && cmd_type != DUMP_PORTX) {
+		for (i = 0; i < reg_num; i++)
+			printf("    0x%08x\n", reg_save[i]);
+		return;
+	}
+	info = &g_sata_dump_name_info[cmd_type];
+	for (i = 0; i < reg_num; i++) {
+		if (i < info->num)
+			printf("    %-32s[0x%04x] : 0x%08x\n",
+			       info->regs[i].name, info->regs[i].offset, reg_save[i]);
+		else
+			printf("    0x%08x\n", reg_save[i]);
+	}
 }
 
 int sata_reg_dump(struct tool_sata_cmd *cmd)
@@ -72,7 +118,7 @@ int sata_reg_dump(struct tool_sata_cmd *cmd)
 	if (ret)
 		return ret;
 
-	sata_print_reg(sata_reg_save, sata_reg_num);
+	sata_print_reg(sata_reg_save, sata_reg_num, cmd->sata_cmd_type);
 
 	return 0;
 }

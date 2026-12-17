@@ -22,8 +22,8 @@ static int sas_errcode_help(struct major_cmd_ctrl *self, const char *argv)
 
 	printf("\n  Usage: %s\n", self->cmd_ptr->name);
 	printf("\n         %s\n", self->cmd_ptr->help_info);
-	printf("    %s, %-25s %s\n", "-c", "--chipid", "please input chip id[x]  first\n");
-	printf("    %s, %-25s %s\n", "-d", "--dieid", "please input die id[x]  first\n");
+	printf("    %s, %-25s %s\n", "-c", "--chipid", "please input chip id[x] (optional)\n");
+	printf("    %s, %-25s %s\n", "-d", "--dieid", "please input die id[x] (optional)\n");
 	printf("\n  Options:\n\n");
 	printf("    %s, %-25s %s\n", "-h", "--help", "display this help and exit\n");
 	printf("    %s, %-25s %s\n", "-t", "--type", "read error code of 8 phys\n");

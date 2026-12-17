@@ -32,6 +32,7 @@ struct tool_sas_cmd {
 };
 
 int sas_set_cmd_type(int cmd_type);
+int sas_record_cmd_type(struct major_cmd_ctrl *self, int cmd_type);
 int sas_get_cmd_type(void);
 int sas_get_phy_id(void);
 int sas_get_que_id(void);

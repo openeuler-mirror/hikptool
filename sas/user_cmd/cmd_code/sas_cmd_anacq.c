@@ -23,8 +23,8 @@ static int sas_anacq_help(struct major_cmd_ctrl *self, const char *argv)
 
 	printf("\n  Usage: %s\n", self->cmd_ptr->name);
 	printf("\n         %s\n", self->cmd_ptr->help_info);
-	printf("    %s, %-25s %s\n", "-c", "--chipid", "please input chip id[x]  first\n");
-	printf("    %s, %-25s %s\n", "-d", "--dieid", "please input die id[x]  first\n");
+	printf("    %s, %-25s %s\n", "-c", "--chipid", "please input chip id[x] (optional)\n");
+	printf("    %s, %-25s %s\n", "-d", "--dieid", "please input die id[x] (optional)\n");
 	printf("\n  Options:\n\n");
 	printf("    %s, %-25s %s\n", "-h", "--help", "display this help and exit\n");
 	printf("    %s, %-25s %s\n", "-p", "--pointer", "display cq queue read/write pointer\n");
@@ -53,7 +53,7 @@ static int sas_anacq_excute_funs_call(uint32_t cmd_type)
 	if (cmd_type != SAS_UNKNOW_CMD)
 		return sas_analy_cmd(sas_get_cmd_p());
 
-	return -1;
+	return -EINVAL;
 }
 
 static void sas_anacq_execute(struct major_cmd_ctrl *self)

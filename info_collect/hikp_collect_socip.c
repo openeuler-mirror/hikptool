@@ -193,7 +193,7 @@ static int collect_socip_dumpreglog(void *version)
 				printf("%s\n", req_struct[i].reg_info);
 				printf("hikptool socip_dumpreg -c %u -d %u -m %u -i %u\n",req_data.chip_id,
 					req_data.die_id, req_struct[i].module, req_data.controller_id);
-				dump_reg_info(&cmd_ret->rsp_data[0], cmd_ret->rsp_data_num);
+				dump_reg_info(&cmd_ret->rsp_data[0], cmd_ret->rsp_data_num, NULL);
 				hikp_cmd_free(&cmd_ret);
 				controller_num++;
 			}

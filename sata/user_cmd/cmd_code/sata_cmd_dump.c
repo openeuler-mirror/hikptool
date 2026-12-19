@@ -30,8 +30,8 @@ static int sata_dump_help(struct major_cmd_ctrl *self, const char *argv)
 
 	printf("\n  Usage: %s\n", self->cmd_ptr->name);
 	printf("\n         %s\n", self->cmd_ptr->help_info);
-	printf("    %s, %-25s %s\n", "-c", "--chipid", "please input chip id[x]  first\n");
-	printf("    %s, %-25s %s\n", "-d", "--dieid", "please input die id[x]  first\n");
+	printf("    %s, %-25s %s\n", "-c", "--chipid", "please input chip id[x] (optional)\n");
+	printf("    %s, %-25s %s\n", "-d", "--dieid", "please input die id[x] (optional)\n");
 	printf("\n  Options:\n\n");
 	printf("    %s, %-25s %s\n", "-h", "--help", "display this help and exit\n");
 	printf("    %s, %-25s %s\n", "-p", "--portx", "set port num(0-1) to dump reg\n");
@@ -116,7 +116,7 @@ static int sata_dump_excute_funs_call(uint32_t cmd_type)
 	if (cmd_type != DUMP_UNKNOWN)
 		return sata_reg_dump(&g_sata_dump_cmd);
 
-	return -1;
+	return -EINVAL;
 }
 
 static void sata_dump_execute(struct major_cmd_ctrl *self)

@@ -49,7 +49,7 @@ static int op_log_write(const char *log_data)
 		return -errno;
 	}
 
-	w_size = fwrite((void *)log_data, 1U, strlen(log_data), fd);
+	w_size = fwrite((const void *)log_data, 1U, strlen(log_data), fd);
 	if (strlen(log_data) > ((uint32_t)w_size)) {
 		HIKP_ERROR_PRINT("Error data size write to file, errno is %d\n", errno);
 		(void)fclose(fd);
@@ -109,8 +109,8 @@ static double op_log_diff_timeval(const struct timeval *now, const struct timeva
 {
 	double time_val;
 
-	time_val = now->tv_sec - last->tv_sec;
-	time_val += (now->tv_usec - last->tv_usec) / OP_LOG_SEC_AND_MICROSEC_TRANS;
+	time_val = (double)now->tv_sec - (double)last->tv_sec;
+	time_val += ((double)now->tv_usec - (double)last->tv_usec) / OP_LOG_SEC_AND_MICROSEC_TRANS;
 	return time_val;
 }
 
@@ -119,7 +119,7 @@ static int op_log_add_time_to_log(char *log_base, size_t buf_len, size_t *offset
 	static struct timeval g_tv;
 	struct timeval tv = {0};
 	struct tm ptm = {0};
-	int len = 0;
+	size_t len = 0;
 	int ret;
 
 	(void)gettimeofday(&tv, NULL);
@@ -147,7 +147,7 @@ static int op_log_add_time_to_log(char *log_base, size_t buf_len, size_t *offset
 			       op_log_diff_timeval((const struct timeval *)&tv,
 			       (const struct timeval *)&g_tv));
 	}
-	
+
 	if (ret < 0 || (size_t)ret >= (buf_len - *offset - len))
 		return -EINVAL;
 
@@ -156,15 +156,15 @@ static int op_log_add_time_to_log(char *log_base, size_t buf_len, size_t *offset
 	return 0;
 }
 
-static int op_log_add_info_to_log(char *log_base, int *offset, const char *str)
+static int op_log_add_info_to_log(char *log_base, size_t *offset, const char *str)
 {
 	int len;
 
 	len = snprintf(log_base + *offset, (OP_LOG_FILE_W_MAXSIZE + 1 - *offset), "%s", str);
-	if (len < 0 || len >= (OP_LOG_FILE_W_MAXSIZE + 1 - *offset))
+	if (len < 0 || (size_t)len >= (OP_LOG_FILE_W_MAXSIZE + 1 - *offset))
 		return -EINVAL;
 
-	*offset += len;
+	*offset += (size_t)len;
 
 	return 0;
 }
@@ -211,10 +211,10 @@ static int op_log_dir_mk(const char *log_path)
 	return 0;
 }
 
-static int op_log_dir_create(char *log_path, int log_path_len)
+static int op_log_dir_create(char *log_path, size_t log_path_len)
 {
 	int ret = 0;
-	int i;
+	size_t i;
 
 	for (i = 1; i < log_path_len; i++) {
 		if (log_path[i] == '/') {
@@ -278,7 +278,7 @@ int op_log_initialise(const char *log_dir)
 void op_log_record_input(const int argc, const char **argv)
 {
 	char input_str[OP_LOG_FILE_W_MAXSIZE + 1] = {0};
-	int offset = 0;
+	size_t offset = 0;
 	char *arg;
 	int ret;
 
@@ -289,8 +289,9 @@ void op_log_record_input(const int argc, const char **argv)
 
 	arg = input_str;
 	for (int i = 0; i < argc; i++) {
-		ret = snprintf(arg, (sizeof(input_str) - (arg - input_str)), "%s ", argv[i]);
-		if (ret < 0 || ret >= (int)(sizeof(input_str) - (arg - input_str)))
+		ret = snprintf(arg, (sizeof(input_str) - (size_t)(arg - input_str)),
+			       "%s ", argv[i]);
+		if (ret < 0 || ret >= (int)(sizeof(input_str) - (size_t)(arg - input_str)))
 			return;
 
 		arg = arg + strlen(argv[i]) + 1;
@@ -299,15 +300,15 @@ void op_log_record_input(const int argc, const char **argv)
 
 	ret = snprintf(g_input_buf + offset, (OP_LOG_FILE_W_MAXSIZE + 1 - offset),
 		       "%s", g_cmd_exec_time);
-	if (ret < 0 || ret >= (OP_LOG_FILE_W_MAXSIZE + 1 - offset)) {
+	if (ret < 0 || (size_t)ret >= (OP_LOG_FILE_W_MAXSIZE + 1 - offset)) {
 		printf("snprintf exec time failed, ret 0x%x\n", ret);
 		return;
 	}
 
-	offset += ret;
+	offset += (size_t)ret;
 	ret = snprintf(g_input_buf + offset, (OP_LOG_FILE_W_MAXSIZE + 1 - offset),
 		       "[%s]", input_str);
-	if (ret < 0 || ret >= (OP_LOG_FILE_W_MAXSIZE + 1 - offset))
+	if (ret < 0 || (size_t)ret >= (OP_LOG_FILE_W_MAXSIZE + 1 - offset))
 		printf("snprintf exec cmd failed, ret 0x%x\n", ret);
 }
 
@@ -323,20 +324,20 @@ void op_log_record_result(int ret, const char *tool_name, const char *log_dir)
 
 	len = snprintf(result_str + offset, (OP_LOG_FILE_W_MAXSIZE + 1 - offset), "%s",
 		       g_input_buf);
-	if (len < 0 || len >= (OP_LOG_FILE_W_MAXSIZE + 1 - offset))
+	if (len < 0 || (size_t)len >= (OP_LOG_FILE_W_MAXSIZE + 1 - offset))
 		return;
 
-	offset += len;
+	offset += (size_t)len;
 
 	if (op_log_add_time_to_log(result_str, sizeof(result_str), &offset, LOG_FLAG_ONLY_TIME))
 		return;
 
 	len = snprintf(result_str + offset, (OP_LOG_FILE_W_MAXSIZE + 1 - offset),
 		       "[%s<%d>].", (ret == 0) ? "SUCCEED" : "FAILED", ret);
-	if (len < 0 || len >= (OP_LOG_FILE_W_MAXSIZE + 1 - offset))
+	if (len < 0 || (size_t)len >= (OP_LOG_FILE_W_MAXSIZE + 1 - offset))
 		return;
 
-	offset += len;
+	offset += (size_t)len;
 
 	record_syslog(tool_name, LOG_INFO, result_str);
 
@@ -352,26 +353,26 @@ static bool log_info_is_ok(void)
 static void signal_format_end_log_str(char *log_str, int signal_code)
 {
 	time_t seconds = time(NULL);
-	int sec_of_last_day = seconds % SECONDS_PER_DAY;
+	int sec_of_last_day = (int)(seconds % SECONDS_PER_DAY);
 	int hour = sec_of_last_day / SECONDS_PER_HOUR;
 	int min = (sec_of_last_day % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE;
 	int sec = (sec_of_last_day % SECONDS_PER_MINUTE);
 
 	/* end of log string format: [hh:mm:ss] [KILLED<xx>]. */
-	log_str[1] += hour / LOG_TIME_DECIMAL; /* 1: format time: tens of hour */
-	log_str[2] += hour % LOG_TIME_DECIMAL; /* 2: format time: units of hour */
-	log_str[4] += min / LOG_TIME_DECIMAL; /* 4: format time: tens of min */
-	log_str[5] += min % LOG_TIME_DECIMAL; /* 5: format time: units of min */
-	log_str[7] += sec / LOG_TIME_DECIMAL; /* 7: format time: tens of sec */
-	log_str[8] += sec % LOG_TIME_DECIMAL; /* 8: format time: units of sec */
-	log_str[19] += signal_code / LOG_TIME_DECIMAL; /* 19: tens of signal_code */
-	log_str[20] += signal_code % LOG_TIME_DECIMAL; /* 20: units of signal_code */
+	log_str[1] += (char)(hour / LOG_TIME_DECIMAL); /* 1: format time: tens of hour */
+	log_str[2] += (char)(hour % LOG_TIME_DECIMAL); /* 2: format time: units of hour */
+	log_str[4] += (char)(min / LOG_TIME_DECIMAL); /* 4: format time: tens of min */
+	log_str[5] += (char)(min % LOG_TIME_DECIMAL); /* 5: format time: units of min */
+	log_str[7] += (char)(sec / LOG_TIME_DECIMAL); /* 7: format time: tens of sec */
+	log_str[8] += (char)(sec % LOG_TIME_DECIMAL); /* 8: format time: units of sec */
+	log_str[19] += (char)(signal_code / LOG_TIME_DECIMAL); /* 19: tens of signal_code */
+	log_str[20] += (char)(signal_code % LOG_TIME_DECIMAL); /* 20: units of signal_code */
 }
 
 static int signal_fcntl(const char *name, uint32_t operation, int *fd)
 {
 	char lock_file[TOOL_LOCK_PATH_MAX_LEN] = HIKP_LOG_DIR_PATH TOOL_LOCK_FLODER_NAME;
-	int lock_file_len = 0;
+	size_t lock_file_len = 0;
 	int tmp = 0;
 
 	while (lock_file[lock_file_len] != '\0')
@@ -396,9 +397,9 @@ static int signal_fcntl(const char *name, uint32_t operation, int *fd)
 static void signal_op_log_write(int signal_code)
 {
 	char log_str[] = "[00:00:00] [KILLED<00>].\r\n";
+	size_t start_len;
 	int op_log_fd;
-	int start_len;
-	int len;
+	ssize_t len;
 	int fd;
 
 	if (log_info_is_ok())
